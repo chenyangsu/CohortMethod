@@ -171,11 +171,22 @@ computeMeansPerGroup <- function(cohorts, cohortMethodData, covariateFilter) {
         collect()
     } else {
       # Using IPTW:
+      # Expand sum(w^2 * (x - mean)^2) = sum(w^2 * (x^2 - 2 * x * mean)) + mean^2 * sum(w^2)
+      # so zero-valued rows omitted from the sparse covariates table are included.
       numerators <- covariates |>
         inner_join(cohortMethodData$w, by = c("rowId")) |>
         inner_join(result, by = c("covariateId", "treatment"), copy = TRUE) |>
         group_by(.data$covariateId, .data$treatment) |>
-        summarise(variance = sum(.data$weight^2 * (.data$covariateValue - .data$mean)^2, na.rm = TRUE), .groups = "drop") |>
+        summarise(
+          nonzeroSum = sum(.data$weight^2 * (as.numeric(.data$covariateValue)^2 - 2 * as.numeric(.data$covariateValue) * .data$mean), na.rm = TRUE),
+          mean = max(.data$mean, na.rm = TRUE),
+          .groups = "drop"
+        ) |>
+        inner_join(cohortMethodData$sumWSqr, by = join_by("treatment")) |>
+        mutate(
+          variance = .data$nonzeroSum + .data$mean^2 * .data$sumWSqr,
+          variance = case_when(.data$variance < 0 ~ 0.0, TRUE ~ .data$variance)
+        ) |>
         group_by(.data$covariateId) |>
         summarise(numerator = sum(.data$variance, na.rm = TRUE)) |>
         collect()
